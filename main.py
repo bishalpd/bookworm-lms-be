@@ -7,7 +7,7 @@ from sqlalchemy import text
 
 from core.config import settings
 from db.database import engine
-from routers import auth
+from routers import auth, user, role
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException
 from core.exception_handlers import (
@@ -44,6 +44,15 @@ app.add_middleware(
 
 
 app.include_router(auth.router, prefix="/api/v1")
+app.include_router(
+    user.router,
+    prefix="/api/v1",
+)
+
+app.include_router(
+    role.router,
+    prefix="/api/v1",
+)
 
 
 @app.get("/")
