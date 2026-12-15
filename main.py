@@ -7,7 +7,7 @@ from sqlalchemy import text
 
 from core.config import settings
 from db.database import engine
-from routers import auth, user, role, branch
+from routers import auth, user, role, branch, author, category, book
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException
 from core.exception_handlers import (
@@ -56,6 +56,21 @@ app.include_router(
 
 app.include_router(
     branch.router,
+    prefix="/api/v1",
+)
+
+app.include_router(
+    author.router,
+    prefix="/api/v1",
+)
+
+app.include_router(
+    category.router,
+    prefix="/api/v1",
+)
+
+app.include_router(
+    book.router,
     prefix="/api/v1",
 )
 
