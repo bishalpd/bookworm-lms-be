@@ -39,6 +39,11 @@ class User(Base):
     created_by: Mapped[int | None] = mapped_column(
         ForeignKey("users.id"), nullable=True
     )
+    creator: Mapped["User | None"] = relationship(
+        "User",
+        remote_side=[id],
+        foreign_keys=[created_by],
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
