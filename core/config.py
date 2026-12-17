@@ -1,3 +1,4 @@
+from pydantic.v1 import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -15,6 +16,14 @@ class Settings(BaseSettings):
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    BORROWING_DURATION_DAYS: int = Field(
+        default=14,
+        ge=1,
+    )
+    MAX_BORROWED_BOOKS: int = Field(
+        default=5,
+        ge=1,
+    )
 
     @property
     def DATABASE_URL(self) -> URL:

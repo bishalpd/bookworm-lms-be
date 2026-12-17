@@ -20,6 +20,7 @@ from schemas.book import (
     BookResponse,
     BookDetailResponse,
     BookStatusUpdate,
+    BookListResponse,
 )
 
 from schemas.response import (
@@ -30,6 +31,11 @@ from schemas.response import (
 from services import book_service
 
 from utils.response import success_response
+from schemas.book_copy import (
+    BookAvailabilityResponse,
+)
+
+from services import book_copy_service
 
 router = APIRouter(
     prefix="/books",
@@ -39,28 +45,65 @@ router = APIRouter(
 
 @router.get(
     "",
-    response_model=APIResponse[PaginatedResponse[BookResponse]],
+    response_model=APIResponse[PaginatedResponse[BookListResponse]],
 )
 async def get_books(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(10, ge=1, le=100),
-    search: str | None = Query(None, max_length=255),
-    author_id: int | None = Query(None, gt=0),
-    category_id: int | None = Query(None, gt=0),
-    language: str | None = Query(None, max_length=50),
-    is_active: bool = Query(True),
+    page: int = Query(
+        1,
+        ge=1,
+    ),
+    page_size: int = Query(
+        10,
+        ge=1,
+        le=100,
+    ),
+    search: str | None = Query(
+        None,
+        max_length=255,
+    ),
+    author_id: int | None = Query(
+        None,
+        gt=0,
+    ),
+    category_id: int | None = Query(
+        None,
+        gt=0,
+    ),
+    language: str | None = Query(
+        None,
+        max_length=50,
+    ),
+    branch_id: int | None = Query(
+        None,
+        gt=0,
+    ),
+    available_only: bool = Query(
+        False,
+    ),
+    is_active: bool = Query(
+        True,
+    ),
     sort_by: Literal[
         "id",
         "name",
         "created_at",
         "publication_year",
+        "total_quantity",
+        "available_quantity",
     ] = Query("created_at"),
-    sort_order: Literal["asc", "desc"] = Query("desc"),
+    sort_order: Literal[
+        "asc",
+        "desc",
+    ] = Query("desc"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_roles("admin", "member")),
 ):
 
-    if current_user.role.name != "admin":
+    is_admin = current_user.role.name == "admin"
+
+    # Members cannot retrieve inactive books
+    if not is_admin:
+
         is_active = True
 
     books = await book_service.get_books(
@@ -72,6 +115,9 @@ async def get_books(
         category_id=category_id,
         language=language,
         is_active=is_active,
+        branch_id=branch_id,
+        available_only=available_only,
+        active_branches_only=(not is_admin or available_only),
         sort_by=sort_by,
         sort_order=sort_order,
     )
@@ -203,4 +249,31 @@ async def delete_book(
 
     return success_response(
         message="Book deleted successfully",
+    )
+
+
+@router.get(
+    "/{book_id}/availability",
+    response_model=APIResponse[BookAvailabilityResponse],
+)
+async def get_book_availability(
+    book_id: int,
+    branch_id: int | None = Query(
+        None,
+        gt=0,
+    ),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("admin", "member")),
+):
+
+    availability = await book_copy_service.get_book_availability(
+        book_id=book_id,
+        db=db,
+        branch_id=branch_id,
+        active_only=(current_user.role.name != "admin"),
+    )
+
+    return success_response(
+        message="Book availability retrieved successfully",
+        data=availability,
     )

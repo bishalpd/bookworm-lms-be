@@ -9,6 +9,7 @@ from scripts.seed_branches import seed_branches
 from scripts.seed_authors import seed_authors
 from scripts.seed_categories import seed_categories
 from scripts.seed_books import seed_books
+from scripts.seed_book_copies import seed_book_copies
 
 
 async def seed_all():
@@ -24,7 +25,7 @@ async def seed_all():
         await seed_authors()
         await seed_categories()
         await seed_books()
-
+        await seed_book_copies()
         print("Database seeding completed successfully")
 
     finally:

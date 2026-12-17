@@ -11,13 +11,20 @@ from models.book import Book
 from models.author import Author
 from models.category import Category
 from models.user import User
+from models.branch import Branch
+from models.book_copy import (
+    BookCopy,
+    BookCopyStatus,
+)
 
 from schemas.book import (
     BookCreate,
     BookUpdate,
     BookResponse,
+    BookResponse,
+    BookListResponse,
 )
-
+from schemas.response import PaginatedResponse
 from utils.pagination import paginate
 
 
@@ -141,6 +148,75 @@ async def commit_book_changes(
         ) from exc
 
 
+def build_inventory_subquery(
+    branch_id: int | None = None,
+    active_branches_only: bool = True,
+):
+
+    query = select(
+        BookCopy.book_id.label("book_id"),
+        func.count(BookCopy.id)
+        .filter(BookCopy.status != BookCopyStatus.WITHDRAWN)
+        .label("total_quantity"),
+        func.count(BookCopy.id)
+        .filter(BookCopy.status == BookCopyStatus.AVAILABLE)
+        .label("available_quantity"),
+        func.count(BookCopy.id)
+        .filter(BookCopy.status == BookCopyStatus.BORROWED)
+        .label("borrowed_quantity"),
+        func.count(BookCopy.id)
+        .filter(BookCopy.status == BookCopyStatus.DAMAGED)
+        .label("damaged_quantity"),
+        func.count(BookCopy.id)
+        .filter(BookCopy.status == BookCopyStatus.LOST)
+        .label("lost_quantity"),
+        func.count(BookCopy.id)
+        .filter(BookCopy.status == BookCopyStatus.WITHDRAWN)
+        .label("withdrawn_quantity"),
+    ).join(
+        Branch,
+        Branch.id == BookCopy.branch_id,
+    )
+
+    if branch_id is not None:
+
+        query = query.where(BookCopy.branch_id == branch_id)
+
+    if active_branches_only:
+
+        query = query.where(Branch.is_active.is_(True))
+
+    return query.group_by(BookCopy.book_id).subquery("book_inventory")
+
+
+async def validate_inventory_branch(
+    branch_id: int,
+    db: AsyncSession,
+    active_only: bool = True,
+) -> Branch:
+
+    branch = await db.get(
+        Branch,
+        branch_id,
+    )
+
+    if branch is None:
+
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Branch not found",
+        )
+
+    if active_only and not branch.is_active:
+
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Branch not found",
+        )
+
+    return branch
+
+
 async def get_books(
     db: AsyncSession,
     page: int = 1,
@@ -150,24 +226,63 @@ async def get_books(
     category_id: int | None = None,
     language: str | None = None,
     is_active: bool | None = True,
+    branch_id: int | None = None,
+    available_only: bool = False,
+    active_branches_only: bool = True,
     sort_by: Literal[
         "id",
         "name",
         "created_at",
         "publication_year",
+        "total_quantity",
+        "available_quantity",
     ] = "created_at",
     sort_order: Literal[
         "asc",
         "desc",
     ] = "desc",
-):
+) -> PaginatedResponse[BookListResponse]:
 
-    query = select(Book).options(
-        selectinload(Book.author),
-        selectinload(Book.category),
+    # Validate selected branch
+    if branch_id is not None:
+
+        await validate_inventory_branch(
+            branch_id=branch_id,
+            db=db,
+            active_only=active_branches_only,
+        )
+
+    # Build aggregated inventory
+    inventory = build_inventory_subquery(
+        branch_id=branch_id,
+        active_branches_only=active_branches_only,
     )
 
-    # Search
+    # Replace NULL inventory values with zero
+    total_quantity = func.coalesce(
+        inventory.c.total_quantity,
+        0,
+    )
+
+    available_quantity = func.coalesce(
+        inventory.c.available_quantity,
+        0,
+    )
+
+    # Main book query
+    query = (
+        select(Book)
+        .options(
+            selectinload(Book.author),
+            selectinload(Book.category),
+        )
+        .outerjoin(
+            inventory,
+            inventory.c.book_id == Book.id,
+        )
+    )
+
+    # Search filter
     if search and search.strip():
 
         search = search.strip()
@@ -179,35 +294,70 @@ async def get_books(
         search_term = f"%{escaped_search}%"
 
         conditions = [
-            Book.name.ilike(search_term, escape="\\"),
-            Book.isbn.ilike(search_term, escape="\\"),
-            Book.author.has(Author.name.ilike(search_term, escape="\\")),
-            Book.category.has(Category.name.ilike(search_term, escape="\\")),
+            Book.name.ilike(
+                search_term,
+                escape="\\",
+            ),
+            Book.isbn.ilike(
+                search_term,
+                escape="\\",
+            ),
+            Book.author.has(
+                Author.name.ilike(
+                    search_term,
+                    escape="\\",
+                )
+            ),
+            Book.category.has(
+                Category.name.ilike(
+                    search_term,
+                    escape="\\",
+                )
+            ),
         ]
 
         if search.isascii() and search.isdigit() and len(search) <= 10:
+
             numeric_id = int(search)
 
             if numeric_id <= 2147483647:
+
                 conditions.append(Book.id == numeric_id)
 
         query = query.where(or_(*conditions))
 
     # Author filter
     if author_id is not None:
+
         query = query.where(Book.author_id == author_id)
 
     # Category filter
     if category_id is not None:
+
         query = query.where(Book.category_id == category_id)
 
     # Language filter
     if language and language.strip():
+
         query = query.where(func.lower(Book.language) == language.strip().lower())
 
-    # Status filter
+    # Active status filter
     if is_active is not None:
+
         query = query.where(Book.is_active == is_active)
+
+    # Only books stocked in the selected branch
+    if branch_id is not None:
+
+        query = query.where(total_quantity > 0)
+
+    # Only books with available physical copies
+    if available_only:
+
+        query = query.where(
+            available_quantity > 0,
+            Book.is_active.is_(True),
+        )
 
     # Sorting
     sort_columns = {
@@ -215,6 +365,8 @@ async def get_books(
         "name": Book.name,
         "created_at": Book.created_at,
         "publication_year": Book.publication_year,
+        "total_quantity": total_quantity,
+        "available_quantity": available_quantity,
     }
 
     sort_column = sort_columns[sort_by]
@@ -233,12 +385,62 @@ async def get_books(
             Book.id.desc(),
         )
 
-    return await paginate(
+    # Reuse existing pagination utility
+    paginated_books = await paginate(
         db=db,
         query=query,
         schema=BookResponse,
         page=page,
         page_size=page_size,
+    )
+
+    # Retrieve IDs from the current page only
+    book_ids = [book.id for book in paginated_books.items]
+
+    inventory_map = {}
+
+    if book_ids:
+
+        inventory_query = select(inventory).where(inventory.c.book_id.in_(book_ids))
+
+        result = await db.execute(inventory_query)
+
+        inventory_map = {row["book_id"]: dict(row) for row in result.mappings().all()}
+
+    # Merge catalog information with inventory
+    items = []
+
+    for book in paginated_books.items:
+
+        quantities = inventory_map.get(
+            book.id,
+            {},
+        )
+
+        available = quantities.get(
+            "available_quantity",
+            0,
+        )
+
+        items.append(
+            BookListResponse(
+                **book.model_dump(),
+                total_quantity=quantities.get("total_quantity", 0),
+                available_quantity=available,
+                borrowed_quantity=quantities.get("borrowed_quantity", 0),
+                damaged_quantity=quantities.get("damaged_quantity", 0),
+                lost_quantity=quantities.get("lost_quantity", 0),
+                withdrawn_quantity=quantities.get("withdrawn_quantity", 0),
+                is_available=(available > 0 and book.is_active),
+            )
+        )
+
+    return PaginatedResponse[BookListResponse](
+        items=items,
+        total=paginated_books.total,
+        page=paginated_books.page,
+        page_size=paginated_books.page_size,
+        total_pages=paginated_books.total_pages,
     )
 
 

@@ -4,3 +4,6 @@ from models.branch import Branch
 from models.author import Author
 from models.category import Category
 from models.book import Book
+from models.book_copy import BookCopy
+from models.borrowing import Borrowing
+from models.borrowing_items import BorrowingItem

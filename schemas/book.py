@@ -210,6 +210,17 @@ class BookResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class BookListResponse(BookResponse):
+
+    total_quantity: int = 0
+    available_quantity: int = 0
+    borrowed_quantity: int = 0
+    damaged_quantity: int = 0
+    lost_quantity: int = 0
+    withdrawn_quantity: int = 0
+    is_available: bool = False
+
+
 class BookDetailResponse(BookResponse):
 
     created_by: int | None = None
