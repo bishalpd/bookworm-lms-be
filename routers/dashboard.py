@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -8,7 +8,7 @@ from models.user import User
 
 from dependencies.auth import require_roles
 
-from schemas.dashboard import MemberDashboardResponse
+from schemas.dashboard import MemberDashboardResponse, AdminDashboardResponse
 
 from schemas.response import APIResponse
 
@@ -38,5 +38,42 @@ async def get_member_dashboard(
 
     return success_response(
         message="Member dashboard retrieved successfully",
+        data=dashboard,
+    )
+
+
+@router.get(
+    "/admin",
+    response_model=APIResponse[AdminDashboardResponse],
+)
+async def get_admin_dashboard(
+    overdue_limit: int = Query(
+        5,
+        ge=1,
+        le=50,
+    ),
+    admin_limit: int = Query(
+        5,
+        ge=1,
+        le=50,
+    ),
+    branch_limit: int = Query(
+        5,
+        ge=1,
+        le=50,
+    ),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("admin")),
+):
+
+    dashboard = await dashboard_service.get_admin_dashboard(
+        db=db,
+        overdue_limit=overdue_limit,
+        admin_limit=admin_limit,
+        branch_limit=branch_limit,
+    )
+
+    return success_response(
+        message="Admin dashboard retrieved successfully",
         data=dashboard,
     )
